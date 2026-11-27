@@ -11,8 +11,8 @@ Source0:	https://github.com/upx/upx/releases/download/v%{version}/%{name}-%{vers
 BuildRequires:	perl(Pod::Html)
 BuildSystem:	cmake
 
-# Pack and unpack a small ELF and a copy of upx. The compressor and
-# the format filters are the hot paths.
+# Pack and unpack a compressible ELF and a copy of upx. The compressor
+# and the format filters are the hot paths.
 %pgo
 upx=
 for cand in ./_OMV_rpm_build/upx ./_OMV_rpm_build/src/upx; do
@@ -31,16 +31,28 @@ if [ -z "$upx" ]; then
 fi
 train=$(mktemp -d)
 trap 'rm -rf "$train"' EXIT
+# A few-kilobyte program does not shrink enough to pay for the loader.
+# 5.3.1 then throws NotCompressibleException even at -9. A repeated
+# 256 KiB payload is packed by both -1 and -9.
 cat > "$train/hello.c" <<'EOF'
 #include <stdio.h>
-int main(void) { puts("upx-pgo"); return 0; }
+static const unsigned char blob[256 * 1024] = { [0 ... 262143] = 0x41 };
+int main(void) {
+	unsigned s = 0;
+	for (unsigned i = 0; i < sizeof blob; i++)
+		s += blob[i];
+	printf("upx-pgo %u\n", s);
+	return s & 1;
+}
 EOF
 cc -O2 -o "$train/hello" "$train/hello.c"
-# A tiny ELF is below the -1 threshold (NotCompressibleException). -9
-# still packs it. The upx binary itself exercises both levels.
+cp -a "$train/hello" "$train/hello-fast"
+"$upx" -1 "$train/hello-fast"
 "$upx" -9 "$train/hello"
+"$upx" -t "$train/hello-fast"
 "$upx" -t "$train/hello"
 "$upx" -l "$train/hello"
+"$upx" -d "$train/hello-fast"
 "$upx" -d "$train/hello"
 cp -a "$upx" "$train/upx-fast"
 cp -a "$upx" "$train/upx-best"
